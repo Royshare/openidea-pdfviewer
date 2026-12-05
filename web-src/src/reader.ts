@@ -111,6 +111,7 @@ export class Reader {
     bus.on("scalechanging", () => {
       this.events.scale(this.#scaleLabel());
     });
+    bus.on("updateviewarea", () => this.#paintPaperBands());
     bus.on("updatefindmatchescount", (event: { matchesCount: { current: number; total: number } }) => {
       this.events.search(event.matchesCount.current, event.matchesCount.total, false);
     });
@@ -119,6 +120,22 @@ export class Reader {
       const total = event.state === FIND_NOT_FOUND ? 0 : event.matchesCount.total;
       this.events.search(event.state === FIND_NOT_FOUND ? 0 : event.matchesCount.current, total, pending);
     });
+  }
+
+  #paintPaperBands(): void {
+    const { container, currentPageNumber } = this.#viewer;
+    const page: HTMLDivElement = this.#viewer.getPageView(currentPageNumber - 1).div;
+    const spread = page.closest(".spread");
+    const pages = spread?.querySelectorAll<HTMLElement>(":scope > .page") ?? [page];
+    const left = container.getBoundingClientRect().left;
+    const bands = Array.from(pages, (sheet) => {
+      const rect = sheet.getBoundingClientRect();
+      const start = `${rect.left - left}px`;
+      const end = `${rect.right - left}px`;
+      return `linear-gradient(90deg, transparent ${start}, var(--pdf-paper-color) ${start} ${end}, transparent ${end})`;
+    });
+    // The stage can show through while WebKit paints the scrolled content
+    container.parentElement?.style.setProperty("--pdf-paper-bands", bands.join(", "));
   }
 
   get pagesCount(): number {
