@@ -217,6 +217,44 @@ const waitFor = async (frame, predicate, timeout = 15_000) => {
   check("document text path: text layer present", state.text > 0, `${state.text} spans`);
   check("document text path: no chooser", !state.chooser);
 
+  await frame.click(".icon-button[title='Fit page']");
+  const paperFallback = await frame.evaluate(() => {
+    const stage = document.getElementById("stage");
+    const stageBounds = stage.getBoundingClientRect();
+    const pageBounds = document.querySelector("#viewer > .page").getBoundingClientRect();
+    const left = pageBounds.left - stageBounds.left;
+    const right = pageBounds.right - stageBounds.left;
+    const { backgroundColor, backgroundImage } = getComputedStyle(stage);
+    const paperBands = stage.style.getPropertyValue("--pdf-paper-bands");
+    return {
+      darkGutters: backgroundColor === "rgb(43, 45, 48)" && left > 0 && right < stageBounds.width,
+      whitePaper: backgroundImage.includes("rgb(255, 255, 255)") &&
+        paperBands.includes(`var(--pdf-paper-color) ${left}px ${right}px`),
+      backgroundImage,
+      paperBands,
+      left,
+      right,
+    };
+  });
+  check("the scroll fallback keeps both gutters dark and the paper white", paperFallback.darkGutters && paperFallback.whitePaper, JSON.stringify(paperFallback));
+
+  const loadingPage = frame.locator(".page[data-test-loading]");
+  const spinnerHiddenAtStart = await frame.evaluate(() => {
+    const page = document.createElement("div");
+    page.className = "page loadingIcon loading";
+    page.dataset.testLoading = "";
+    document.getElementById("viewer").append(page);
+    return getComputedStyle(page, "::after").opacity === "0";
+  });
+  check("the page spinner starts hidden", spinnerHiddenAtStart);
+  if (spinnerHiddenAtStart) {
+    await frame.waitForFunction(() =>
+      getComputedStyle(document.querySelector(".page[data-test-loading]"), "::after").opacity === "1",
+    );
+    check("a sustained render shows the page spinner", true);
+  }
+  await loadingPage.evaluate(page => page.remove());
+
   const ctrlWheel = await frame.evaluate(() => {
     const event = new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true });
     document.querySelector(".pdfViewer .page")?.dispatchEvent(event);

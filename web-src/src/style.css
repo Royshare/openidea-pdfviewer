@@ -392,10 +392,18 @@ input[type="search"]::-webkit-search-cancel-button {
 /* -------------------------------------------------------------------- stage */
 
 #stage {
+  --pdf-paper-color: Canvas;
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  background: var(--bg-elevated);
+  background-color: var(--bg-elevated);
+  background-image: var(--pdf-paper-bands, none);
+}
+
+@media (forced-colors: none) {
+  #stage {
+    --pdf-paper-color: white;
+  }
 }
 
 #viewer-container {
@@ -410,13 +418,29 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 .pdfViewer {
+  --page-bg-color: var(--pdf-paper-color);
   padding: 12px 0 18px;
+  background: var(--bg-elevated);
 }
 
 /* pdf.js draws a white sheet: keep the page white in both themes. */
 .pdfViewer .page {
   border: 1px solid rgb(0 0 0 / 0.18);
   box-shadow: 0 1px 6px rgb(0 0 0 / 0.28);
+}
+
+/* pdf.js switches display immediately unless the transition allows discrete changes */
+.pdfViewer .page.loadingIcon.loading::after {
+  animation: show-page-spinner 0s var(--loading-icon-delay) both;
+}
+
+@keyframes show-page-spinner {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .pdfViewer .textLayer ::selection {
