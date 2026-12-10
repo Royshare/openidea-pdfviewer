@@ -13,7 +13,8 @@
  *
  * What it checks: direct document bytes, project fallback, document text,
  * cache, and user-picking paths; that pdf.js draws, the text layer, outline,
- * search, navigation, and the three page-layout modes.
+ * search, navigation, the three page-layout modes, and that the scroll
+ * position survives the page being rebuilt.
  */
 
 import { createServer } from "node:http";
@@ -312,7 +313,7 @@ let cached = {};
   check("document.bytes: no dialog", !state.chooser);
   const readCalls = await frame.evaluate(() => window.__readCalls);
   check("document.bytes: skips plugin read fallback", readCalls === 0, `${readCalls} read calls`);
-  const stored = await frame.evaluate(() => Object.keys(window.__store()));
+  const stored = await frame.evaluate(() => Object.keys(window.__store()).filter((k) => !k.startsWith("pdfviewer/view/")));
   check("document.bytes: nothing copied into cache", stored.length === 0, stored.join(", "));
   await page.close();
 }
@@ -325,9 +326,36 @@ let cached = {};
   check("project.read-bytes fallback: no dialog", !state.chooser);
   const readCalls = await frame.evaluate(() => window.__readCalls);
   check("project.read-bytes fallback: requested once", readCalls === 1, `${readCalls} read calls`);
-  const stored = await frame.evaluate(() => Object.keys(window.__store()));
+  const stored = await frame.evaluate(() => Object.keys(window.__store()).filter((k) => !k.startsWith("pdfviewer/view/")));
   check("project.read-bytes: nothing copied into cache", stored.length === 0, stored.join(", "));
   await page.close();
+}
+
+/* 6. the IDE rebuilds the page on a tab switch: the position survives ----- */
+{
+  const options = { documentText: "", documentBytes: [...pdf] };
+  const scrollTop = () => document.getElementById("viewer-container").scrollTop;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 600));
+  const first = await openPage(options);
+  await waitFor(first.frame, (s) => s.pages === 3 && s.painted > 500);
+  await settle();
+  await first.frame.evaluate(() => {
+    const second = document.querySelectorAll(".pdfViewer .page")[1];
+    document.getElementById("viewer-container").scrollTop = second.offsetTop + second.offsetHeight / 3;
+  });
+  await settle();
+  const left = await first.frame.evaluate(scrollTop);
+  const store = await first.frame.evaluate(() => window.__store());
+  await first.page.close();
+
+  const again = await openPage(options, store);
+  await waitFor(again.frame, (s) => s.pages === 3);
+  await settle();
+  const restored = await again.frame.evaluate(scrollTop);
+  check("reopen: scroll position restored", left > 0 && Math.abs(restored - left) <= 3, `${left} -> ${restored}`);
+  const status = (await pageState(again.frame)).status;
+  check("reopen: status shows that page", status.includes("Page 2 / 3"), status);
+  await again.page.close();
 }
 
 await browser.close();
