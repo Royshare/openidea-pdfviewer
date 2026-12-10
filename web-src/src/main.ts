@@ -5,9 +5,9 @@
  */
 
 import { bridge, type OpenideaBridge } from "./bridge";
-import { saveCached } from "./cache";
+import { keyId, saveCached } from "./cache";
 import { CodeBridge } from "./code";
-import { Reader, type OutlineNode, type ViewMode } from "./reader";
+import { Reader, type OutlineNode, type ViewMode, type ViewPosition } from "./reader";
 import { fileToOpened, findBytes, inPlaceHint, looksLikePdf, pickWithDialog, type Opened } from "./source";
 import { bytesLabel, Overlay, Sidebar, StatusBar, Toolbar } from "./ui";
 import "pdfjs-dist/web/pdf_viewer.css";
@@ -38,6 +38,9 @@ let identity = "document.pdf";
 let pages = 0;
 let page = 1;
 let zoom = "Fit width";
+/** The store key of the shown document's scroll position. */
+let positionKey = "";
+let positionTimer: number | undefined;
 
 /* ------------------------------------------------------------------ pieces */
 
@@ -55,6 +58,14 @@ const reader = new Reader(byId<HTMLDivElement>("viewer-container"), byId<HTMLDiv
     paintStatus();
   },
   search: (current, total, pending) => toolbar.setSearch(current, total, pending),
+  view: (position) => {
+    const key = positionKey;
+    window.clearTimeout(positionTimer);
+    positionTimer = window.setTimeout(() => {
+      // One small file per document ever opened; they are not pruned.
+      void code?.set(key, JSON.stringify(position)).catch((error: unknown) => console.warn("position not saved", error));
+    }, 200);
+  },
   ready: (total) => {
     pages = total;
     toolbar.setPages(total);
@@ -88,6 +99,17 @@ function paintStatus(): void {
 
 /* -------------------------------------------------------------- presenting */
 
+/** Where this document was left: the IDE rebuilds the page on every tab switch. */
+async function savedPosition(key: string): Promise<ViewPosition | null> {
+  try {
+    const saved = JSON.parse((await code?.get(key)) ?? "null") as ViewPosition | null;
+    return saved && [saved.page, saved.left, saved.top].every(Number.isFinite) ? saved : null;
+  } catch (error) {
+    console.warn("saved position not read", error);
+    return null;
+  }
+}
+
 async function outlineOf(): Promise<OutlineNode[] | null> {
   try {
     return await reader.outline();
@@ -100,6 +122,7 @@ async function outlineOf(): Promise<OutlineNode[] | null> {
 async function reflow(): Promise<void> {
   const outline = await outlineOf();
   sidebar.reset(outline, reader.pagesCount, (thumbPage, width) => reader.thumbnail(thumbPage, width));
+  sidebar.setCurrentPage(page);
 }
 
 /** Shows `opened`, remembers it, and rebuilds the chrome for it. */
@@ -121,7 +144,8 @@ async function present(opened: Opened): Promise<void> {
     void saveCached(code, opened.identity, opened.name, copy).catch(() => {});
   }
 
-  if (!(await reader.open(opened.bytes))) {
+  positionKey = `pdfviewer/view/${keyId(opened.identity)}`;
+  if (!(await reader.open(opened.bytes, await savedPosition(positionKey)))) {
     return; // the error overlay is up; the toolbar stays disabled
   }
   await reflow();

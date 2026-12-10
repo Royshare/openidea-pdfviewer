@@ -44,7 +44,15 @@ export interface OutlineNode {
 
 export type ViewMode = "single" | "continuous" | "spread";
 
+/** The top-left corner of the view, in PDF units: it holds at any zoom. */
+export interface ViewPosition {
+  page: number;
+  left: number;
+  top: number;
+}
+
 export interface ReaderEvents {
+  view(position: ViewPosition): void;
   /** The page in view changed. */
   page(page: number, pages: number): void;
   /** Zoom changed: `label` is what the toolbar shows. */
@@ -70,6 +78,8 @@ export class Reader {
   #task: PDFDocumentLoadingTask | null = null;
   #query = "";
   #destroyed = false;
+  /** Where to scroll once the pages of the document being opened exist. */
+  #restore: ViewPosition | null = null;
   /** The fit mode to re-apply when the reading area changes size, if any. */
   #preset: "page-width" | "page-fit" | null = "page-width";
   #resize: ResizeObserver;
@@ -104,6 +114,18 @@ export class Reader {
     bus.on("pagesinit", () => {
       // Start at a width that fits: the usual way to read a paper.
       this.setScale("page-width");
+      if (this.#restore) {
+        const { page, left, top } = this.#restore;
+        this.#restore = null;
+        this.#viewer.scrollPageIntoView({
+          pageNumber: page,
+          destArray: [null, { name: "XYZ" }, left, top, null],
+          allowNegativeOffset: true,
+        });
+      }
+    });
+    bus.on("updateviewarea", ({ location }: { location: { pageNumber: number; left: number; top: number } }) => {
+      this.events.view({ page: location.pageNumber, left: location.left, top: location.top });
     });
     bus.on("pagechanging", (event: { pageNumber: number }) => {
       this.events.page(event.pageNumber, this.#viewer.pagesCount);
@@ -135,7 +157,7 @@ export class Reader {
 
   /** Opens `bytes` as the document shown. Replaces whatever was shown.
    * `false` when it could not be opened (the error has been reported). */
-  async open(bytes: Uint8Array): Promise<boolean> {
+  async open(bytes: Uint8Array, at: ViewPosition | null = null): Promise<boolean> {
     this.#destroyed = false;
     try {
       const task = getDocument({
@@ -160,6 +182,7 @@ export class Reader {
         return false;
       }
       this.#doc = doc;
+      this.#restore = at;
       this.#viewer.setDocument(doc);
       this.#linkService.setDocument(doc, null);
       // The find controller is not wired by the viewer: without this it waits
