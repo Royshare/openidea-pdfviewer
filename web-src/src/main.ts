@@ -4,7 +4,7 @@
  * and the explanation when something is wrong.
  */
 
-import { bridge, type OpenideaBridge } from "./bridge";
+import { bridge, type OpenideaBridge, type OpenideaOutlineNode } from "./bridge";
 import { saveCached } from "./cache";
 import { CodeBridge } from "./code";
 import { Reader, type OutlineNode, type ViewMode } from "./reader";
@@ -38,6 +38,8 @@ let identity = "document.pdf";
 let pages = 0;
 let page = 1;
 let zoom = "Fit width";
+let outlineRevision = 0;
+const outlinePages = new Map<string, number>();
 
 /* ------------------------------------------------------------------ pieces */
 
@@ -62,6 +64,11 @@ const reader = new Reader(byId<HTMLDivElement>("viewer-container"), byId<HTMLDiv
     paintStatus();
   },
   error: (error) => showError(error),
+});
+
+openidea?.document.onOutlineNavigate?.((id) => {
+  const target = outlinePages.get(id);
+  if (target !== undefined) reader.goToPage(target);
 });
 
 const sidebar = new Sidebar(byId("sidebar"), { goToPage: (target) => reader.goToPage(target) });
@@ -97,9 +104,27 @@ async function outlineOf(): Promise<OutlineNode[] | null> {
 }
 
 /** Re-reads the outline and rebuilds the sidebar (after opening or rotating). */
+function publishOutline(outline: OutlineNode[] | null): void {
+  outlinePages.clear();
+  const convert = (items: OutlineNode[], prefix: string): OpenideaOutlineNode[] => items.map((node, index) => {
+    const id = `${prefix}${index}`;
+    if (node.page !== null) outlinePages.set(id, node.page);
+    return {
+      id,
+      label: node.title,
+      ...(node.page === null ? {} : { detail: String(node.page) }),
+      children: convert(node.children, `${id}.`),
+    };
+  });
+  void openidea?.document.setOutline?.(convert(outline ?? [], "")).catch(() => {});
+}
+
 async function reflow(): Promise<void> {
+  const revision = ++outlineRevision;
   const outline = await outlineOf();
+  if (revision !== outlineRevision) return;
   sidebar.reset(outline, reader.pagesCount, (thumbPage, width) => reader.thumbnail(thumbPage, width));
+  publishOutline(outline);
 }
 
 /** Shows `opened`, remembers it, and rebuilds the chrome for it. */
@@ -108,6 +133,8 @@ async function present(opened: Opened): Promise<void> {
     showError(new Error(`${opened.name} is not a PDF.`), "The file does not start with %PDF.");
     return;
   }
+  ++outlineRevision;
+  publishOutline(null);
   overlay.hide();
   toolbar.setEnabled(false);
   document.title = opened.name;
