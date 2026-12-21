@@ -33,6 +33,13 @@ export interface OpenideaFileFilter {
   extensions: string[];
 }
 
+export interface OpenideaOutlineNode {
+  id: string;
+  label: string;
+  detail?: string;
+  children: OpenideaOutlineNode[];
+}
+
 export interface OpenideaBridge {
   postMessage(text: string): void;
   onMessage(fn: (text: string) => void): void;
@@ -43,6 +50,8 @@ export interface OpenideaBridge {
     /** API 1.5: bytes of this custom editor's file, read-only, up to 64 MiB. */
     bytes(): Promise<Uint8Array>;
     onChange(fn: (state: { version: number; text: string }) => void): void;
+    setOutline?(nodes: OpenideaOutlineNode[]): Promise<void>;
+    onOutlineNavigate?(fn: (id: string) => void): void;
     edit(version: number, edits: OpenideaTextEdit[]): Promise<{ version: number }>;
     replace(version: number, text: string): Promise<{ version: number }>;
   };

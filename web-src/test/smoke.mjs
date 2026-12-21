@@ -127,6 +127,10 @@ function stub(options) {
         }
         return new Uint8Array(options.documentBytes);
       },
+      ...(options.outline ? {
+        setOutline: async (nodes) => { window.__outline = nodes; },
+        onOutlineNavigate: (fn) => { window.__navigateOutline = fn; },
+      } : {}),
       onChange() {},
       edit: async () => ({ version: 0 }),
       replace: async () => ({ version: 0 }),
@@ -211,7 +215,7 @@ const waitFor = async (frame, predicate, timeout = 15_000) => {
 
 /* 1. the document text is the PDF (a PDF made only of text) --------------- */
 {
-  const { page, frame } = await openPage({ documentText: pdfText });
+  const { page, frame } = await openPage({ documentText: pdfText, outline: true });
   const state = await waitFor(frame, (s) => s.pages === 3 && s.painted > 500);
   check("document text path: 3 pages drawn", state.pages === 3 && state.painted > 500, JSON.stringify(state).slice(0, 120));
   check("document text path: text layer present", state.text > 0, `${state.text} spans`);
@@ -257,6 +261,15 @@ const waitFor = async (frame, predicate, timeout = 15_000) => {
   await frame.click(".outline-row:nth-of-type(2)");
   const afterJump = await waitFor(frame, (s) => s.status.includes("Page 3"), 5000);
   check("a bookmark jumps to its page", afterJump.status.includes("Page 3"), afterJump.status);
+  const hostOutline = await frame.evaluate(() => window.__outline);
+  check("the host receives the two bookmarks with page labels", JSON.stringify(hostOutline) === JSON.stringify([
+    { id: "0", label: "Chapter One", detail: "2", children: [] },
+    { id: "1", label: "Chapter Two", detail: "3", children: [] },
+  ]), JSON.stringify(hostOutline));
+  await frame.evaluate(() => window.__navigateOutline("0"));
+  const hostJump = await waitFor(frame, (s) => s.status.includes("Page 2 / 3"), 5000);
+  check("selecting a host outline node jumps back to its page", hostJump.status.includes("Page 2 / 3"), hostJump.status);
+
 
   await frame.fill(".search-input", "brown fox");
   await new Promise((resolve) => setTimeout(resolve, 800));
