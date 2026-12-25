@@ -8,7 +8,7 @@ import { bridge, type OpenideaBridge } from "./bridge";
 import { saveCached } from "./cache";
 import { CodeBridge } from "./code";
 import { Reader, type OutlineNode, type ViewMode } from "./reader";
-import { fileToOpened, findBytes, inPlaceHint, looksLikePdf, pickWithDialog, type Opened } from "./source";
+import { fileToOpened, findBytes, inPlaceHint, looksLikePdf, pickWithDialog, readRangedDocumentBytes, type Opened } from "./source";
 import { bytesLabel, Overlay, Sidebar, StatusBar, Toolbar } from "./ui";
 import "pdfjs-dist/web/pdf_viewer.css";
 import "./style.css";
@@ -108,7 +108,7 @@ async function present(opened: Opened): Promise<void> {
     showError(new Error(`${opened.name} is not a PDF.`), "The file does not start with %PDF.");
     return;
   }
-  overlay.hide();
+  overlay.showLoading(opened.name, opened.bytes.length, opened.bytes.length, "正在解析并渲染 PDF");
   toolbar.setEnabled(false);
   document.title = opened.name;
   status.setLeft(`${opened.name} · ${bytesLabel(opened.bytes.length)}`);
@@ -126,6 +126,7 @@ async function present(opened: Opened): Promise<void> {
   }
   await reflow();
   toolbar.setEnabled(true);
+  overlay.hide();
 }
 
 function showError(error: Error, detail?: string): void {
@@ -327,6 +328,7 @@ async function main(): Promise<void> {
   paintStatus();
   // Nothing to navigate or zoom until a file is in.
   toolbar.setEnabled(false);
+  overlay.showLoading("document.pdf", 0, null, "正在连接编辑器");
 
   if (!openidea) {
     overlay.show({
@@ -352,6 +354,7 @@ async function main(): Promise<void> {
     // is the only way in.
   }
   document.title = documentName;
+  overlay.progress(0, null, "正在读取文件", documentName);
 
   // API 1.5: the tab's absolute path, so cached picks for two files of the
   // same name stay separate. It is only a cache identity; document.bytes()
@@ -359,7 +362,15 @@ async function main(): Promise<void> {
   const path = await code.info();
   identity = path && baseName(path) === documentName ? path : documentName;
 
-  const opened = await findBytes(code, identity, documentName, documentText, () => openidea.document.bytes());
+  const opened = await findBytes(
+    code,
+    identity,
+    documentName,
+    documentText,
+    () => openidea.document.bytes(),
+    () => readRangedDocumentBytes(openidea.document, (loaded, total) =>
+      overlay.progress(loaded, total, "正在读取文件", documentName)),
+  );
   if (opened) {
     await present(opened);
     return;
