@@ -4,7 +4,7 @@ A reader for `.pdf` files inside [OpenIDEA](https://github.com/l0ng-ai/openidea)
 
 **OpenIDEA 0.1.43+ opens PDFs with the system's associated application** (Preview
 on macOS by default). Its opener runs before contributed editors; this plugin
-targets Plugin API 1.7 (OpenIDEA 0.1.44+) as a fallback for configurations that
+targets Plugin API 1.16 (OpenIDEA 0.1.63+) as a fallback for configurations that
 still route PDFs to contributed editors. If PDFs open in the reader instead,
 check **Settings › Editor › File Types › Files opened in associated
 applications** and ensure `*.pdf` is listed.
@@ -19,16 +19,17 @@ applications** and ensure `*.pdf` is listed.
   with `Enter` / `Shift+Enter`.
 - **Follows the IDE.** Theme colours update with the IDE. pdf.js renders in the
   plugin's sandboxed page; no network and no uploads.
-- **Reads project PDFs directly.** OpenIDEA API 1.5's custom-editor
-  `document.bytes()` supplies the opened file to the page (up to 64 MiB).
-  `project.read-bytes` through the component is a project-confined fallback
-  (up to 16 MiB). No path-specific `fs.read` permission is requested.
+- **Reads local and remote project PDFs directly.** The custom editor declares
+  `binary = true`; the page uses API 1.16's `document.size()` and
+  `document.readRange()` (≤1 MiB per call, routed to the project host for remote
+  windows). API 1.5's `document.bytes()` and `project.read-bytes` remain as
+  fallbacks. No path-specific `fs.read` permission is requested.
 
 | | |
 | --- | --- |
-| Plugin API | `^1.7` (built against OpenIDEA 0.1.44) |
-| Capabilities | optional `project.read` (component fallback); direct `document.bytes()` needs no plugin grant |
-| Contributions | one custom editor, `*.pdf` |
+| Plugin API | `^1.16` (built against OpenIDEA 0.1.63) |
+| Capabilities | optional `project.read` (component fallback); ranged reads need no plugin grant |
+| Contributions | one binary custom editor, `*.pdf` |
 
 ## Build and try it
 
@@ -40,13 +41,13 @@ openidea-plugin check                      # validate manifest, page and compone
 openidea-plugin link                       # load this folder
 ```
 
-Then **Settings › Plugins › Reload**. Open a `.pdf` in a project. For normal
-files up to 64 MiB, its bytes go directly from the custom editor to the page,
-without a picker or a filesystem-path grant. If that bridge is unavailable, the
-component falls back to `project.read-bytes` when the optional `project.read`
-capability is granted (16 MiB maximum). If neither route can provide the bytes,
-the viewer offers the IDE picker, a browser picker, or drag-and-drop; files
-handed in this way are kept in the plugin's private cache for later opens.
+Then **Settings › Plugins › Reload**. Open a `.pdf` in a local or remote
+project. Binary custom editors read the file through `document.size()` and
+`document.readRange()` on the project host; older IDEs still fall back to
+`document.bytes()` (local desktop) or `project.read-bytes` (up to 16 MiB). If
+none of those routes can provide the bytes, the viewer offers the IDE picker, a
+browser picker, or drag-and-drop; files handed in this way are kept in the
+plugin's private cache for later opens.
 
 `./build.sh --skip-web` rebuilds only the Wasm component. The page alone is
 `pnpm --dir web-src install && pnpm --dir web-src run build`.
@@ -65,28 +66,31 @@ from Package File…**. The package is unsigned, which the install page will not
 
 The source order in `web-src/src/source.ts` is:
 
-1. **`document.bytes()` (API 1.5).** OpenIDEA passes the exact bytes of the file
+1. **`document.size()` + `document.readRange()` (API 1.16).** The binary custom
+   editor reads its file in ≤1 MiB chunks. In a remote window these calls hit
+   `fs_read_range` on the project host, so the PDF lives on the remote machine.
+2. **`document.bytes()` (API 1.5).** OpenIDEA passes the exact bytes of the file
    this web custom editor is displaying to the page, read-only, up to 64 MiB.
-   The page cannot supply an arbitrary path to this API.
-2. **`project.read-bytes` (API 1.5).** If the direct web bridge cannot read the
+   In a remote window this reaches the desktop's file system, so local PDFs use
+   it as a fallback.
+3. **`project.read-bytes` (API 1.5).** If the direct web bridge cannot read the
    file, the page asks the plugin code. It uses the active editor's path and
    `Invocation::project().read_bytes(path)`, so OpenIDEA confines the read to
    the active project. This requires the optional, low-risk `project.read`
    grant, reads the file on disk, and is capped at 16 MiB. The bytes are sent
    to the page in base64 parts because the plugin/view message channel is text.
-3. **Text or the private cache.** A valid UTF-8 PDF can be recovered from the
+4. **Text or the private cache.** A valid UTF-8 PDF can be recovered from the
    document text. Files previously selected/dropped are cached under their
    path and name in the plugin's private data directory (`host::fs::plugin_dir`),
    which has no path-wide read permission and is removed on uninstall.
-4. **The user.** If bytes are still unavailable, use the IDE's **Choose the
+5. **The user.** If bytes are still unavailable, use the IDE's **Choose the
    PDF…** action, the browser's **From disk…**, or drop a file on the reader.
    Picked/dropped PDFs are cached for later opens.
 
-The direct web API can handle larger files than the component method. A file
-larger than 64 MiB cannot use `document.bytes()`; `project.read-bytes` only
-handles up to 16 MiB. In that case the IDE picker also has its documented
-64 MiB limit; browser file selection or drag-and-drop can be used for larger
-files, subject to available memory.
+The direct web API has no fixed 64 MiB cap in the ranged path, though the page
+assembles the whole file in memory; `project.read-bytes` only handles up to
+16 MiB. For very large files, browser file selection or drag-and-drop can be
+used, subject to available memory.
 
 ### Why there is still a Wasm component
 

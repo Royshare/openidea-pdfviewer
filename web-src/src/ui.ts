@@ -440,12 +440,49 @@ export interface OverlayAction {
  */
 export class Overlay {
   #root: HTMLElement;
+  #progressFill: HTMLElement | null = null;
+  #progressLabel: HTMLElement | null = null;
+  #progressDetail: HTMLElement | null = null;
 
   constructor(root: HTMLElement) {
     this.#root = root;
   }
 
+  /** A progress card shown while the PDF is read or parsed; updates keep the spinner alive. */
+  showLoading(name: string, loaded: number, total: number | null, phase: string): void {
+    const card = el("div", { class: "card loading-card" });
+    card.append(el("h2", { text: "正在加载 PDF" }));
+    const row = el("div", { class: "loading-row" });
+    const spinner = el("span", { class: "spinner" });
+    this.#progressLabel = el("span", { class: "loading-percent" });
+    row.append(spinner, this.#progressLabel);
+    const bar = el("div", { class: "progress-bar" });
+    this.#progressFill = el("div", { class: "progress-fill" });
+    bar.append(this.#progressFill);
+    this.#progressDetail = el("p", { class: "loading-detail" });
+    card.append(row, bar, this.#progressDetail);
+    this.#root.replaceChildren(card);
+    this.#root.hidden = false;
+    this.progress(loaded, total, phase, name);
+  }
+
+  /** Updates the loading card in place with bytes and percentage. */
+  progress(loaded: number, total: number | null, phase: string, name?: string): void {
+    if (!this.#progressFill || !this.#progressLabel || !this.#progressDetail) {
+      return;
+    }
+    const percent = total && total > 0 ? Math.min(100, Math.max(0, Math.round((loaded / total) * 100))) : null;
+    this.#progressFill.style.width = percent === null ? "100%" : `${percent}%`;
+    this.#progressFill.classList.toggle("indeterminate", percent === null);
+    this.#progressLabel.textContent = percent === null ? "…" : `${percent}%`;
+    const size = total && total > 0 ? `${bytesLabel(loaded)} / ${bytesLabel(total)}` : bytesLabel(loaded);
+    this.#progressDetail.textContent = `${phase} · ${size}${name ? ` · ${name}` : ""}`;
+  }
+
   show(options: { title: string; body: string; detail?: string; actions?: OverlayAction[]; drop?: boolean }): void {
+    this.#progressFill = null;
+    this.#progressLabel = null;
+    this.#progressDetail = null;
     const card = el("div", { class: "card" });
     card.append(el("h2", { text: options.title }), el("p", { text: options.body }));
     if (options.detail) {
@@ -468,6 +505,9 @@ export class Overlay {
   }
 
   hide(): void {
+    this.#progressFill = null;
+    this.#progressLabel = null;
+    this.#progressDetail = null;
     this.#root.hidden = true;
     this.#root.replaceChildren();
   }

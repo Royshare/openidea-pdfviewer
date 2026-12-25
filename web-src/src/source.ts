@@ -50,10 +50,30 @@ export function bytesFromDocumentText(text: string): Uint8Array | null {
   return looksLikePdf(bytes) ? bytes : null;
 }
 
+/** Read a binary custom editor's file in ≤1 MiB ranged reads (API 1.16, works on remote hosts). */
+export async function readRangedDocumentBytes(
+  doc: NonNullable<ReturnType<typeof bridge>>["document"],
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<Uint8Array | null> {
+  if (typeof doc.size !== "function" || typeof doc.readRange !== "function") return null;
+  const total = await doc.size();
+  if (!Number.isSafeInteger(total) || total <= 0 || total > 256 << 20) return null;
+  const out = new Uint8Array(total);
+  const chunk = 1024 * 1024;
+  onProgress?.(0, total);
+  for (let offset = 0; offset < total; offset += chunk) {
+    const part = await doc.readRange(offset, Math.min(chunk, total - offset));
+    if (!(part instanceof Uint8Array)) return null;
+    out.set(part, offset);
+    onProgress?.(Math.min(offset + part.length, total), total);
+  }
+  return out;
+}
+
 /**
- * Tries the custom editor's direct bytes API first, then the project-scoped
- * `read-bytes` fallback, then document text and the private cache. `null` means
- * the user needs to choose a file.
+ * Tries the binary editor's ranged reads first, then the legacy direct bytes API,
+ * then the project-scoped `read-bytes` fallback, document text and the private cache.
+ * `null` means the user needs to choose a file.
  */
 export async function findBytes(
   code: CodeBridge,
@@ -61,7 +81,20 @@ export async function findBytes(
   name: string,
   text: string,
   documentBytes?: () => Promise<Uint8Array>,
+  documentRange?: () => Promise<Uint8Array | null>,
 ): Promise<Opened | null> {
+  if (documentRange) {
+    try {
+      const bytes = await documentRange();
+      if (bytes && looksLikePdf(bytes)) {
+        return { name, identity, bytes, origin: "document-bytes" };
+      }
+      if (bytes) inPlaceReason = "The opened file did not contain a PDF.";
+    } catch (error) {
+      inPlaceReason = error instanceof Error ? error.message : String(error);
+    }
+  }
+
   if (documentBytes) {
     try {
       const bytes = await documentBytes();

@@ -1,14 +1,14 @@
 id = "myrrr.pdfviewer"
 name = "PDF Viewer"
-version = "0.1.2"
-description = "Embedded PDF reader for OpenIDEA 0.1.44+ (Plugin API 1.7+). OpenIDEA's system-associated app opener handles PDFs first; this viewer remains available as a custom-editor fallback."
+version = "0.1.4"
+description = "Embedded PDF reader for OpenIDEA 0.1.63+ (Plugin API 1.16+), with ranged reads for local and remote projects."
 authors = ["MyRRR"]
 license = "Apache-2.0"
-change-notes = "0.1.2 — Fix a bug where two PDF tabs open at once could show each other's file: request ids are now unique per tab. Builds against OpenIDEA 0.1.44 / Plugin API 1.7."
+change-notes = "0.1.4 — Show a loading spinner with percentage and byte progress while reading and rendering large PDFs; keeps ranged reads for remote projects."
 categories = ["tools"]
 icon = "assets/icon.svg"
-# Built against OpenIDEA 0.1.44's Plugin API 1.7.
-engines.openidea = "^1.7"
+# Built against OpenIDEA 0.1.63's Plugin API 1.16 for binary custom editors.
+engines.openidea = "^1.16"
 
 # Built by ./build.sh. The code is loaded when the editor is shown.
 wasm = "dist/plugin.wasm"
@@ -25,4 +25,5 @@ title = "PDF"
 patterns = ["*.pdf"]
 priority = "default"
 layout = "tab"
+binary = true
 web = "web/index.html"

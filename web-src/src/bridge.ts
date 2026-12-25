@@ -42,6 +42,9 @@ export interface OpenideaBridge {
     get(): Promise<OpenideaDocumentState>;
     /** API 1.5: bytes of this custom editor's file, read-only, up to 64 MiB. */
     bytes(): Promise<Uint8Array>;
+    /** API 1.16: binary custom editor byte length and ranged reads (remote-safe). */
+    size?(): Promise<number>;
+    readRange?(offset: number, length: number): Promise<Uint8Array>;
     onChange(fn: (state: { version: number; text: string }) => void): void;
     edit(version: number, edits: OpenideaTextEdit[]): Promise<{ version: number }>;
     replace(version: number, text: string): Promise<{ version: number }>;
