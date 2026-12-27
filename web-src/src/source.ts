@@ -50,16 +50,10 @@ export function bytesFromDocumentText(text: string): Uint8Array | null {
   return looksLikePdf(bytes) ? bytes : null;
 }
 
-/**
- * Tries the custom editor's direct bytes API first, then the project-scoped
- * `read-bytes` fallback, then document text and the private cache. `null` means
- * the user needs to choose a file.
- */
-export async function findBytes(
+export async function readDisk(
   code: CodeBridge,
   identity: string,
   name: string,
-  text: string,
   documentBytes?: () => Promise<Uint8Array>,
 ): Promise<Opened | null> {
   if (documentBytes) {
@@ -83,8 +77,20 @@ export async function findBytes(
       inPlaceReason = read.reason;
     }
   } catch {
-    // No plugin code or project.read grant: continue to the text/cache paths.
+    // No plugin code or project.read grant.
   }
+  return null;
+}
+
+export async function findBytes(
+  code: CodeBridge,
+  identity: string,
+  name: string,
+  text: string,
+  documentBytes?: () => Promise<Uint8Array>,
+): Promise<Opened | null> {
+  const opened = await readDisk(code, identity, name, documentBytes);
+  if (opened) return opened;
 
   const fromText = bytesFromDocumentText(text);
   if (fromText) {
