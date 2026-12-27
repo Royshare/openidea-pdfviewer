@@ -8,7 +8,7 @@ import { bridge, type OpenideaBridge } from "./bridge";
 import { saveCached } from "./cache";
 import { CodeBridge } from "./code";
 import { Reader, type OutlineNode, type ViewMode } from "./reader";
-import { fileToOpened, findBytes, inPlaceHint, looksLikePdf, pickWithDialog, type Opened } from "./source";
+import { fileToOpened, findBytes, inPlaceHint, looksLikePdf, pickWithDialog, readDisk, type Opened } from "./source";
 import { bytesLabel, Overlay, Sidebar, StatusBar, Toolbar } from "./ui";
 import "pdfjs-dist/web/pdf_viewer.css";
 import "./style.css";
@@ -97,33 +97,35 @@ async function outlineOf(): Promise<OutlineNode[] | null> {
 }
 
 /** Re-reads the outline and rebuilds the sidebar (after opening or rotating). */
+let outlineRevision = 0;
+
 async function reflow(): Promise<void> {
+  const revision = ++outlineRevision;
   const outline = await outlineOf();
+  if (revision !== outlineRevision) return;
   sidebar.reset(outline, reader.pagesCount, (thumbPage, width) => reader.thumbnail(thumbPage, width));
+  sidebar.setCurrentPage(page);
 }
 
 /** Shows `opened`, remembers it, and rebuilds the chrome for it. */
-async function present(opened: Opened): Promise<void> {
+async function present(opened: Opened, reload = false): Promise<void> {
   if (!looksLikePdf(opened.bytes)) {
     showError(new Error(`${opened.name} is not a PDF.`), "The file does not start with %PDF.");
     return;
   }
-  overlay.hide();
-  toolbar.setEnabled(false);
-  document.title = opened.name;
-  status.setLeft(`${opened.name} · ${bytesLabel(opened.bytes.length)}`);
-
   // Keep a copy before pdf.js takes the buffer (it transfers it), so files
   // handed in through a dialog or a drop are remembered. Project bytes are
   // read directly again next time; rewriting them to the cache would be wasted work.
-  if (code && (opened.origin === "picked" || opened.origin === "dropped")) {
-    const copy = opened.bytes.slice();
+  const size = opened.bytes.length;
+  const copy = opened.origin === "picked" || opened.origin === "dropped" ? opened.bytes.slice() : null;
+  if (!(await reader.open(opened.bytes, reload))) return;
+  overlay.hide();
+  document.title = opened.name;
+  status.setLeft(`${opened.name} · ${bytesLabel(size)}`);
+  if (code && copy) {
     void saveCached(code, opened.identity, opened.name, copy).catch(() => {});
   }
 
-  if (!(await reader.open(opened.bytes))) {
-    return; // the error overlay is up; the toolbar stays disabled
-  }
   await reflow();
   toolbar.setEnabled(true);
 }
@@ -336,10 +338,11 @@ async function main(): Promise<void> {
     return;
   }
 
-  code = new CodeBridge(
+  const connection = new CodeBridge(
     (text) => openidea.postMessage(text),
     (listener) => openidea.onMessage(listener),
   );
+  code = connection;
 
   let documentName = "document.pdf";
   let documentText = "";
@@ -359,7 +362,21 @@ async function main(): Promise<void> {
   const path = await code.info();
   identity = path && baseName(path) === documentName ? path : documentName;
 
-  const opened = await findBytes(code, identity, documentName, documentText, () => openidea.document.bytes());
+  const bytes = () => openidea.document.bytes();
+  let revision = 0;
+  let timer: ReturnType<typeof setTimeout>;
+  openidea.document.onChange(() => {
+    const current = ++revision;
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const updated = await readDisk(connection, identity, documentName, bytes);
+      if (current !== revision) return;
+      if (updated) await present(updated, true);
+      else if (!reader.document) showChooser(documentName);
+    }, 250);
+  });
+  const opened = await findBytes(code, identity, documentName, documentText, bytes);
+  if (revision !== 0) return;
   if (opened) {
     await present(opened);
     return;

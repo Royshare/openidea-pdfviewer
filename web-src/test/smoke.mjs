@@ -78,6 +78,7 @@ function stub(options) {
   window.__store = () => Object.fromEntries(store);
   window.__framesSeen = [];
   window.__readCalls = 0;
+  window.__byteReads = 0;
   window.openidea = {
     postMessage(text) {
       let message;
@@ -122,12 +123,18 @@ function stub(options) {
     document: {
       get: async () => ({ version: 0, text: options.documentText ?? "", readOnly: true, name: options.documentName ?? "sample.pdf" }),
       bytes: async () => {
+        window.__byteReads++;
         if (!options.documentBytes) {
           throw new Error(options.documentBytesError ?? "document bytes unavailable");
         }
         return new Uint8Array(options.documentBytes);
       },
-      onChange() {},
+      onChange(fn) {
+        window.__replacePdf = (bytes, version) => {
+          options.documentBytes = bytes;
+          fn({ version, text: "" });
+        };
+      },
       edit: async () => ({ version: 0 }),
       replace: async () => ({ version: 0 }),
     },
@@ -314,6 +321,39 @@ let cached = {};
   check("document.bytes: skips plugin read fallback", readCalls === 0, `${readCalls} read calls`);
   const stored = await frame.evaluate(() => Object.keys(window.__store()));
   check("document.bytes: nothing copied into cache", stored.length === 0, stored.join(", "));
+  await page.close();
+}
+
+{
+  const { page, frame } = await openPage({ documentBytes: [...pdf] });
+  await frame.getByRole("button", { name: "Outline and pages" }).click();
+  await frame.waitForSelector('.outline-row[title="Chapter One"]');
+  await frame.getByRole("button", { name: "Zoom in" }).click();
+  const scale = await frame.locator(".scale-label").textContent();
+  await frame.getByRole("button", { name: "Next page" }).click();
+  await frame.waitForFunction(() => document.querySelector(".page-number").value === "2");
+  await frame.evaluate(() => window.__replacePdf?.([], 1));
+  const read = await frame.waitForFunction(() => window.__byteReads === 2, null, { timeout: 5000 })
+    .then(() => true, () => false);
+  check("an incomplete write keeps the previous document", read && await frame.evaluate(() =>
+    document.querySelector('.outline-row[title="Chapter One"]') !== null && document.getElementById("overlay").hidden,
+  ));
+  const replacement = [...Buffer.from(pdfText.replaceAll("Chapter One", "New Chapter"))];
+  await frame.evaluate((bytes) => {
+    window.__replacePdf?.([], 2);
+    window.__replacePdf?.(bytes, 3);
+  }, replacement);
+  const refreshed = await frame.waitForFunction(
+    () => document.querySelector('.page[data-page-number="2"] .textLayer')?.textContent.includes("New Chapter")
+      && document.querySelector('.outline-row[title="New Chapter"]') !== null, null, { timeout: 5000 },
+  ).then(() => true, () => false);
+  check("disk change refreshes page text and bookmarks", refreshed);
+  check("disk change keeps the current page", await frame.locator(".page-number").inputValue() === "2");
+  check("disk change keeps zoom", await frame.locator(".scale-label").textContent() === scale);
+  check("rapid writes coalesce into one read", await frame.evaluate(() => window.__byteReads) === 3);
+  check("reload never uses the picker or cache", await frame.evaluate(() =>
+    document.getElementById("overlay").hidden && Object.keys(window.__store()).length === 0,
+  ));
   await page.close();
 }
 

@@ -4,7 +4,7 @@ A reader for `.pdf` files inside [OpenIDEA](https://github.com/l0ng-ai/openidea)
 
 **OpenIDEA 0.1.43+ opens PDFs with the system's associated application** (Preview
 on macOS by default). Its opener runs before contributed editors; this plugin
-targets Plugin API 1.7 (OpenIDEA 0.1.44+) as a fallback for configurations that
+targets Plugin API 1.16 as a fallback for configurations that
 still route PDFs to contributed editors. If PDFs open in the reader instead,
 check **Settings › Editor › File Types › Files opened in associated
 applications** and ensure `*.pdf` is listed.
@@ -17,6 +17,9 @@ applications** and ensure `*.pdf` is listed.
   outline or thumbnails to move around.
 - **Searches the whole file.** Matches are highlighted, counted, and navigated
   with `Enter` / `Shift+Enter`.
+- **Reloads changed PDFs.** When OpenIDEA reports a change to the open file,
+  the reader refreshes the pages and bookmarks and keeps your page and zoom.
+  This requires an OpenIDEA build that sends `document.onChange` for binary editors.
 - **Follows the IDE.** Theme colours update with the IDE. pdf.js renders in the
   plugin's sandboxed page; no network and no uploads.
 - **Reads project PDFs directly.** OpenIDEA API 1.5's custom-editor
@@ -24,11 +27,11 @@ applications** and ensure `*.pdf` is listed.
   `project.read-bytes` through the component is a project-confined fallback
   (up to 16 MiB). No path-specific `fs.read` permission is requested.
 
-| | |
-| --- | --- |
-| Plugin API | `^1.7` (built against OpenIDEA 0.1.44) |
-| Capabilities | optional `project.read` (component fallback); direct `document.bytes()` needs no plugin grant |
-| Contributions | one custom editor, `*.pdf` |
+|               |                                                                                               |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| Plugin API    | `^1.16` (binary custom editor)                                                                |
+| Capabilities  | optional `project.read` (component fallback); direct `document.bytes()` needs no plugin grant |
+| Contributions | one custom editor, `*.pdf`                                                                    |
 
 ## Build and try it
 

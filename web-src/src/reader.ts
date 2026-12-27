@@ -67,9 +67,9 @@ export class Reader {
   #findController: PDFFindController;
   #viewer: PDFViewer;
   #doc: PDFDocumentProxy | null = null;
-  #task: PDFDocumentLoadingTask | null = null;
+  #pending: PDFDocumentLoadingTask | null = null;
+  #restore: { page: number; scale: string; rotation: number } | null = null;
   #query = "";
-  #destroyed = false;
   /** The fit mode to re-apply when the reading area changes size, if any. */
   #preset: "page-width" | "page-fit" | null = "page-width";
   #resize: ResizeObserver;
@@ -102,8 +102,12 @@ export class Reader {
   #listen(): void {
     const bus = this.#eventBus;
     bus.on("pagesinit", () => {
-      // Start at a width that fits: the usual way to read a paper.
-      this.setScale("page-width");
+      const restore = this.#restore;
+      this.#restore = null;
+      if (restore) this.#viewer.pagesRotation = restore.rotation;
+      this.setScale(restore?.scale || "page-width");
+      this.goToPage(restore?.page ?? 1);
+      this.events.page(this.pageNumber, this.pagesCount);
     });
     bus.on("pagechanging", (event: { pageNumber: number }) => {
       this.events.page(event.pageNumber, this.#viewer.pagesCount);
@@ -135,10 +139,11 @@ export class Reader {
 
   /** Opens `bytes` as the document shown. Replaces whatever was shown.
    * `false` when it could not be opened (the error has been reported). */
-  async open(bytes: Uint8Array): Promise<boolean> {
-    this.#destroyed = false;
+  async open(bytes: Uint8Array, reload = false): Promise<boolean> {
+    void this.#pending?.destroy();
+    let task: PDFDocumentLoadingTask | undefined;
     try {
-      const task = getDocument({
+      task = getDocument({
         // pdf.js takes ownership of the buffer; callers hand over one they
         // do not need afterwards (the cache keeps its own copy).
         data: bytes,
@@ -153,27 +158,32 @@ export class Reader {
         // worker pdf.js would use for rendering.
         disableWorkerRendering: true,
       });
-      this.#task = task;
+      this.#pending = task;
       const doc = await task.promise;
-      if (this.#destroyed) {
-        await task.destroy();
-        return false;
-      }
+      if (this.#pending !== task) return false;
+      this.#pending = null;
+      const previous = this.#doc;
+      this.#restore = reload && previous
+        ? { page: this.pageNumber, scale: this.#viewer.currentScaleValue, rotation: this.rotation }
+        : null;
       this.#doc = doc;
       this.#viewer.setDocument(doc);
+      void previous?.loadingTask.destroy();
       this.#linkService.setDocument(doc, null);
       // The find controller is not wired by the viewer: without this it waits
       // for a document forever and every search stays pending.
       this.#findController.setDocument(doc);
-      this.#query = "";
+      if (!reload) this.#query = "";
+      if (this.#query) this.find(this.#query);
       this.events.ready(doc.numPages);
-      this.events.page(1, doc.numPages);
       return true;
     } catch (error) {
-      if (error instanceof AbortException) {
-        return false; // superseded by another open
+      if (task && this.#pending !== task) return false;
+      this.#pending = null;
+      void task?.destroy();
+      if (!(error instanceof AbortException) && !(reload && this.#doc)) {
+        this.events.error(error instanceof Error ? error : new Error(String(error)));
       }
-      this.events.error(error instanceof Error ? error : new Error(String(error)));
       return false;
     }
   }
@@ -346,10 +356,10 @@ export class Reader {
 
   /** Releases the document (the page is going away). */
   destroy(): void {
-    this.#destroyed = true;
     this.#resize.disconnect();
-    void this.#task?.destroy();
-    this.#task = null;
+    void this.#pending?.destroy();
+    void this.#doc?.loadingTask.destroy();
+    this.#pending = null;
     this.#doc = null;
   }
 }
